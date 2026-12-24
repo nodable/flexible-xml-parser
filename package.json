@@ -52,7 +52,7 @@
     "@nodable/base-output-builder": "^2.0.1",
     "@nodable/compact-builder": "^2.0.1",
     "path-expression-matcher": "^1.6.2",
-    "xml-naming": "^0.3.0"
+    "xml-naming": "^0.3.1"
   },
   "devDependencies": {
     "@babel/core": "^7.29.0",
