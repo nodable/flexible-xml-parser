@@ -1,3 +1,7 @@
+**1.11.5 (2026-12-24)**
+- deps: xml-naming 0.3.1
+- fix (#42): skip.nsPrefix: true throws INVALID_ATTRIBUTE_NAME: Invalid attribute name: false on any document with xmlns:* declarations
+
 **1.11.4 (2026-11-04)**
 - fix: typings cjs
 - update output builders
