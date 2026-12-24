@@ -2,6 +2,7 @@ import XMLParser from "../src/XMLParser.js";
 import { CompactBuilderFactory } from "@nodable/compact-builder";
 import {
   runAcrossAllInputSources,
+  runAcrossAllInputSourcesWithException,
   xrunAcrossAllInputSources,
   frunAcrossAllInputSources
 
@@ -307,6 +308,34 @@ describe("Attributes — namespace prefix stripping", function () {
       expect(result.root.tag["@_ns:id"]).toBe(1);
     },
     { skip: { attributes: false, nsPrefix: false } }
+  );
+
+  // Regression — GitHub #42: xml-naming 0.3.1 started rejecting non-string
+  // input to its validator, surfacing a latent bug where the `false`
+  // sentinel returned by resolveNsPrefix() for dropped `xmlns:*`
+  // declarations was being passed to the validator instead of being
+  // checked for first. Fixed by validating the *raw* attribute name in
+  // that case, so a dropped xmlns:* declaration is still shape-checked
+  // instead of silently bypassing validation.
+  runAcrossAllInputSourcesWithException(
+    "should reject a malformed xmlns:* declaration with an invalid local name",
+    `<root xmlns:1bad="http://example.com"></root>`,
+    "Invalid attribute name: xmlns:1bad",
+    { skip: { attributes: false, nsPrefix: true } }
+  );
+
+  runAcrossAllInputSourcesWithException(
+    "should reject an xmlns: declaration with an empty local name",
+    `<root xmlns:="http://example.com"></root>`,
+    "Invalid attribute name: xmlns:",
+    { skip: { attributes: false, nsPrefix: true } }
+  );
+
+  runAcrossAllInputSourcesWithException(
+    "should reject a non-xmlns attribute name with a trailing colon (empty local name)",
+    `<root ns:="1"></root>`,
+    "Invalid attribute name: ",
+    { skip: { attributes: false, nsPrefix: true } }
   );
 
 });

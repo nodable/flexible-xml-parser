@@ -698,9 +698,11 @@ export default class Xml2JsParser {
     return getCachedName(this._nameCache.attrs, rawAttrName, () => {
       const options = this.options;
       let attrName = resolveNsPrefix(rawAttrName, options.skip.nsPrefix);
-      if (!this.getNameValidator('qName')(attrName)) { //TODO: make it optional
-        throw new ParseError(`Invalid attribute name: ${attrName}`, ErrorCode.INVALID_ATTRIBUTE_NAME, errorPositionOf(this.source));
+      const nameToValidate = attrName === false ? rawAttrName : attrName;
+      if (!this.getNameValidator('qName')(nameToValidate)) { //TODO: make it optional
+        throw new ParseError(`Invalid attribute name: ${nameToValidate}`, ErrorCode.INVALID_ATTRIBUTE_NAME, errorPositionOf(this.source));
       }
+      if (attrName === false) return false; // valid, dropped xmlns:* declaration
       attrName = sanitizeName(attrName, options.onDangerousProperty, options.sanitizeNames, this.source);
       if (options.strictReservedNames && attrName === options.attributes.groupBy) {
         throw new ParseError(`Restricted attribute name: ${attrName}`, ErrorCode.SECURITY_RESTRICTED_NAME, errorPositionOf(this.source));
