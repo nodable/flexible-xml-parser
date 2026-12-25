@@ -60,7 +60,7 @@ export default class BufferSource {
       // assert selfSynchronizing) — byte-level delimiter scanning is unsafe,
       // so decode the whole buffer once up front and hand off to
       // CharScanStrategy, which then behaves exactly like StringSource.
-      const decoder = profile.descriptor.createDecoder();
+      const decoder = profile.descriptor.createDecoder({ fatal: profile.fatal === true });
       this.buffer = decoder.write(this.buffer) + decoder.end();
     }
     this.startIndex = 0;

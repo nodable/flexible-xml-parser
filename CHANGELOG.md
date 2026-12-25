@@ -1,3 +1,10 @@
+**Unreleased**
+- fix (#37): preserve and copy custom decoder BOM buffers during option merging.
+- feat (#38): add opt-in `decoding.fatal` and `INVALID_ENCODED_SEQUENCE` for malformed byte input across buffer and streaming APIs.
+- fix (#39): check UTF-16 BOMs against declarations in either byte order, including long and chunked declarations.
+- fix (#40): use true Latin-1 in streams and consistent ASCII handling for text and attributes. Accept US-ASCII as an alias. In permissive mode high ASCII bytes retain their Latin-1 values.
+- types: expose the decoding option, custom factory argument and error code in ESM and CommonJS declarations.
+
 **1.11.5 (2026-12-24)**
 - deps: xml-naming 0.3.1
 - fix (#42): skip.nsPrefix: true throws INVALID_ATTRIBUTE_NAME: Invalid attribute name: false on any document with xmlns:* declarations

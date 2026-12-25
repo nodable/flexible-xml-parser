@@ -2,13 +2,7 @@ import { ParseError, ErrorCode } from '../ParseError.js';
 import { isSpace, QUOTE_PAIRS_CAPACITY } from '../util.js';
 import { scanTagExpEnd, scanTagExpEndFast } from './scanTagExpEnd.js';
 import { createTextDecoderAdapter } from '../Encoding/TextDecoderAdapter.js';
-import { sniff } from '../Encoding/EncodingDetector.js';
-
-// Matches EncodingDetector's own declaration-peek window — bounds how much
-// raw (undecoded) data 'auto' mode ever holds before giving up and resolving
-// on whatever it has (a document with no BOM and no <?xml?> declaration is
-// legitimately using the utf8 default, not something to keep waiting on).
-const SNIFF_CAP = 200;
+import { sniff, needsMoreBytes } from '../Encoding/EncodingDetector.js';
 
 /**
  * FeedableSource — input source for the feed()/end() API.
@@ -76,11 +70,7 @@ export default class FeedableSource {
     // Encoding resolution. Three modes:
     //   - explicit name (options.decoding.encoding, e.g. 'utf16le'): resolve
     //     a decoder immediately via the registry.
-    //   - 'auto': can't build a decoder yet — not enough bytes seen. Buffer
-    //     raw (undecoded) bytes in `_sniffBuffer` until either a BOM+enough
-    //     bytes, a complete `<?xml ... ?>` declaration, or SNIFF_CAP bytes
-    //     have accumulated, then resolve once via _resolveDetection() and
-    //     replay the held bytes through the real decoder. See feed() below.
+    //   - 'auto': wait for a complete BOM and any leading XML declaration.
     //   - neither supplied (direct FeedableSource construction, bypassing
     //     XMLParser): falls back to a caller-supplied `options.createDecoder`
     //     if given, else plain utf8 — identical to this class's behavior
@@ -89,9 +79,11 @@ export default class FeedableSource {
     const requestedEncoding = this._decodingOptions?.encoding;
     this._detecting = requestedEncoding === 'auto';
     this._sniffBuffer = this._detecting ? Buffer.alloc(0) : null;
+    this._sniffLength = 0;
     if (!this._detecting && requestedEncoding && this._decodingOptions.registry) {
       const registry = this._decodingOptions.registry;
-      this._createDecoder = () => registry.resolve(requestedEncoding).createDecoder();
+      this._createDecoder = () =>
+        registry.resolve(requestedEncoding).createDecoder({ fatal: this._decodingOptions.fatal === true });
     } else {
       this._createDecoder = typeof options.createDecoder === 'function' ? options.createDecoder : null;
     }
@@ -155,11 +147,28 @@ export default class FeedableSource {
         this._detecting = false;
       } else {
         const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data);
-        this._sniffBuffer = this._sniffBuffer.length ? Buffer.concat([this._sniffBuffer, chunk]) : chunk;
-        const declarationComplete = this._sniffBuffer.includes(Buffer.from('?>'));
-        if (this._sniffBuffer.length < SNIFF_CAP && !declarationComplete) {
-          // Not enough to decide yet — hold everything, decode nothing.
-          return 0;
+        const previous = this._sniffLength;
+        const total = previous + chunk.length;
+        // Grow geometrically for long declarations split across tiny chunks.
+        // Avoid copying the common case where the first chunk suffices.
+        if (!previous && !needsMoreBytes(chunk, this._decodingOptions.registry, 0)) {
+          this._sniffBuffer = chunk;
+        } else {
+          if (total > this._sniffBuffer.length) {
+            const next = Buffer.alloc(Math.max(total, 64, this._sniffBuffer.length * 2));
+            this._sniffBuffer.copy(next, 0, 0, previous);
+            this._sniffBuffer = next;
+          }
+          this._sniffBuffer.set(chunk, previous);
+          this._sniffLength = total;
+          const held = this._sniffBuffer.subarray(0, total);
+          if (!previous || needsMoreBytes(held, this._decodingOptions.registry, previous)) {
+            if (total > this.maxBufferSize) {
+              throw new ParseError('Buffer size limit exceeded during encoding detection', ErrorCode.INVALID_INPUT);
+            }
+            return 0;
+          }
+          this._sniffBuffer = held;
         }
         data = this._resolveDetection();
       }
@@ -207,7 +216,7 @@ export default class FeedableSource {
     const registry = this._decodingOptions.registry;
     const { encoding, bomLength } = sniff(this._sniffBuffer, registry);
     const descriptor = registry.resolve(encoding);
-    this._createDecoder = () => descriptor.createDecoder();
+    this._createDecoder = () => descriptor.createDecoder({ fatal: this._decodingOptions.fatal === true });
     this._detecting = false;
     const held = bomLength ? this._sniffBuffer.subarray(bomLength) : this._sniffBuffer;
     this._sniffBuffer = null;
@@ -217,9 +226,7 @@ export default class FeedableSource {
   /** Signal that no more data will be fed. */
   end() {
     if (this._detecting) {
-      // Whole document arrived without ever reaching SNIFF_CAP or a
-      // complete declaration (a short, unadorned document like <root/>) —
-      // resolve now, on whatever bytes we have.
+      this._sniffBuffer = this._sniffBuffer.subarray(0, this._sniffLength);
       const held = this._resolveDetection();
       this.buffer += this._decodeNow(held);
     }

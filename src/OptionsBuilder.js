@@ -185,18 +185,18 @@ export const defaultOptions = {
   //              neither is present. Set explicitly (e.g. 'utf8', 'utf16le',
   //              'latin1', 'ascii', or a custom-registered name) to skip
   //              detection entirely.
-  //              NOTE: streaming inputs (feed()/parseStream()) do not yet
-  //              support 'auto' detection — see docs/16-encoding.md — and
-  //              fall back to utf8 the same way they always have.
   //
   //   customDecoders — { name: descriptor } map merged into the encoding
   //                    registry before resolution, for encodings FXP doesn't
   //                    ship natively (e.g. Shift_JIS via iconv-lite). See
   //                    docs/16-encoding.md for the descriptor shape.
   //
+  //   fatal — reject malformed bytes in built-in decoders. By default
+  //           ASCII preserves high bytes and UTF decoders permit replacement.
   decoding: {
     encoding: 'auto',
     customDecoders: null,
+    fatal: false,
   },
 };
 
@@ -411,6 +411,10 @@ function deepClone(obj) {
   if (Array.isArray(obj)) return obj.map(deepClone);
   if (obj instanceof RegExp) return obj;     // ← guard
   if (obj instanceof Expression) return obj; // ← guard — Expression instances are immutable
+  // Preserve custom BOM bytes without sharing mutable storage with the caller.
+  if (typeof Buffer !== 'undefined' && Buffer.isBuffer(obj)) return Buffer.from(obj);
+  if (obj instanceof ArrayBuffer) return obj.slice(0);
+  if (ArrayBuffer.isView(obj)) return structuredClone(obj);
   const clone = {};
   for (const key of Object.keys(obj)) {
     clone[key] = typeof obj[key] === 'function' ? obj[key] : deepClone(obj[key]);
@@ -429,6 +433,8 @@ function copyProperties(target, source) {
       target[key] = source[key];
     } else if (source[key] instanceof RegExp) {   // ← guard, before the generic object check
       target[key] = source[key];
+    } else if (ArrayBuffer.isView(source[key]) || source[key] instanceof ArrayBuffer) {
+      target[key] = deepClone(source[key]);
     } else if (Array.isArray(source[key])) {
       target[key] = source[key];
     } else if (typeof source[key] === 'object' && source[key] !== null) {

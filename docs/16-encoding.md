@@ -26,12 +26,50 @@ new XMLParser({
 });
 ```
 
+## Rejecting malformed bytes
+
+`decoding.fatal` defaults to `false`. Enable it to reject malformed UTF-8,
+UTF-16LE, UTF-16BE and ASCII in byte input.
+
+```js
+import XMLParser, { ErrorCode } from '@nodable/flexible-xml-parser';
+
+const parser = new XMLParser({ decoding: { fatal: true } });
+try {
+  parser.parse(Buffer.from([60, 114, 62, 255, 60, 47, 114, 62]));
+} catch (error) {
+  if (error.code !== ErrorCode.INVALID_ENCODED_SEQUENCE) throw error;
+  console.error('Invalid bytes in the XML document');
+}
+```
+
+The same option applies to `parseBytesArr()`, `feed()` with `end()`, and
+`parseStream()`. Always finish a feed session. A trailing partial character
+can only be diagnosed when the decoder flushes. A valid encoded U+FFFD
+is allowed. Pass raw bytes to check encoding. JavaScript strings have
+already been decoded and cannot reveal the original bytes.
+
+| Byte encoding | Default behaviour | With `fatal: true` |
+| --- | --- | --- |
+| UTF-8 and UTF-16 | Decoding can substitute U+FFFD | Reject illegal or incomplete sequences |
+| ASCII or US-ASCII | Preserve bytes above 0x7F as U+0080–U+00FF | Reject bytes above 0x7F |
+| Latin-1 or ISO-8859-1 | Map each byte directly to its code point | Same mapping, all bytes are defined |
+
+These rules cover decoding only. XML syntax and character checks still apply.
+Latin-1 byte 0x80 now produces U+0080 in streams as well as buffers. Users
+who need Windows-1252 should register a decoder for that encoding.
+Custom decoder factories can read the optional `{ fatal }` argument and
+must implement their own validation. The registry also calls the factory
+without arguments to check its interface. Supply custom BOM signatures as
+Buffers. The parser copies them when it builds its options.
+
 ## 1. Default Behaviour: Auto‑Detection
 
 If you don’t specify anything, the parser figures out the encoding for you:
 
 - It first looks for a **Byte Order Mark (BOM)** at the very beginning of the file/stream (e.g. `EF BB BF` for UTF‑8, `FF FE` for UTF‑16LE).
-- If no BOM is found, it peeks at the first 200 bytes and tries to find an **XML declaration** like `<?xml version="1.0" encoding="UTF‑8"?>` and reads the `encoding` attribute.
+- It checks the leading XML declaration using the byte order indicated by the BOM. A UTF-16 BOM accepts generic `UTF-16` or the corresponding explicit byte order. A conflicting declaration raises `ENCODING_MISMATCH` even when `fatal` is false.
+- Without a BOM, an ASCII-compatible declaration can select the encoding.
 - If neither exists, it falls back to **UTF‑8** (the XML spec default).
 
 All of this happens automatically – you just call `.parse()` or `.parseBytesArr()` as usual.
@@ -100,11 +138,11 @@ For streaming input (`feed()`/`end()` or `parseStream()`), the parser buffers a 
 ## 5. Important Limitations & Caveats
 
 - **BOM vs declared encoding mismatch** – If the BOM says UTF‑8 but the XML declaration says `encoding="UTF‑16"`, the parser throws a hard error (`ENCODING_MISMATCH`). It does not silently pick one – that would be ambiguous and error‑prone.
-- **Streaming auto‑detection** – The parser may hold back up to ~200 bytes of the stream until it has enough to detect the encoding. This is usually fine, but for very small documents (shorter than that) it resolves at `end()`.
+- **Streaming auto-detection** – The parser holds partial BOMs and declarations across chunk boundaries. An unfinished declaration is subject to `feedable.maxBufferSize`.
 - **Custom encoders must be correctly implemented** – If your `createDecoder()` doesn’t return an object with `write` and `end`, the parser throws immediately during registration, not later during parsing.
 - **`selfSynchronizing: true` is an advanced opt‑in** – Only set it if you are 100% sure that no byte that looks like `<`, `>`, `"`, or `'` can appear inside a multi‑byte character in that encoding. Getting it wrong will cause silent data corruption, not a crash.
 - **Input types** – The encoding features apply to `Buffer` or `Uint8Array` inputs. If you pass a JavaScript string already, no decoding is needed.
-- **Performance** – For UTF‑8/ASCII/Latin‑1, the byte‑scanning path is as fast as before (zero overhead). For other encodings, the parser decodes the whole document upfront (for buffer input) or decodes incrementally (for streams), which may be slower for very large documents.
+- **Performance** – Strict UTF-8 and ASCII validation adds one pass over buffer input, including attributes and skipped content. UTF-8 validation uses 64 KiB blocks. The default path skips this pass. Streams validate during decoding.
 
 ---
 
@@ -176,21 +214,11 @@ via the registry, or via the auto-detect state machine described below.
 
 ## Auto-detection
 
-Follows XML 1.0 Appendix F: check for a known BOM first; if none, ASCII-sniff
-far enough to read `encoding="..."` out of a leading `<?xml ... ?>`
-declaration; if neither, default to UTF-8. A BOM and a declared encoding that
-disagree is a hard error (`ErrorCode.ENCODING_MISMATCH`), not silently
-resolved one way.
-
-- **`BufferSource`**: trivial — the whole buffer is available, so detection
-  peeks the first ~200 bytes once.
-- **`FeedableSource`/`StreamSource`**: can't decode immediately if `'auto'` is
-  set — there may not be enough bytes yet to know the encoding. Raw
-  (undecoded) bytes are buffered in `_sniffBuffer` until a BOM+enough bytes, a
-  complete `<?xml ... ?>` declaration, or a 200-byte cap is reached, then
-  detection resolves once, the real decoder is built, and the held bytes are
-  decoded and handed off normally. A short document that never crosses the
-  threshold resolves at `end()` instead.
+Both input paths inspect a leading declaration through its closing `?>`,
+including UTF-16 code units split across chunks. There is no fixed 200-byte
+cutoff. Once the encoding is known, streaming decodes the held bytes and
+continues with the same decoder for the rest of the input. Explicit
+`decoding.encoding` bypasses auto-detection and BOM conflict checks.
 
 ## Position reporting (index-only)
 

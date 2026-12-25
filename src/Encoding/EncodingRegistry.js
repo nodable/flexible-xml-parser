@@ -1,5 +1,10 @@
 import { ParseError, ErrorCode } from '../ParseError.js';
-import { createTextDecoderAdapter, createUtf16BeAdapter } from './TextDecoderAdapter.js';
+import {
+  createTextDecoderAdapter,
+  createUtf16BeAdapter,
+  createLatin1Adapter,
+  createAsciiAdapter,
+} from './TextDecoderAdapter.js';
 
 /**
  * EncodingRegistry — owns the set of known EncodingDescriptors.
@@ -38,19 +43,18 @@ export default class EncodingRegistry {
       bomBytes: Buffer.from([0xef, 0xbb, 0xbf]),
       selfSynchronizing: true,
       variableWidth: true,
-      createDecoder: () => createTextDecoderAdapter('utf-8'),
+      createDecoder: (opts = {}) => createTextDecoderAdapter('utf-8', opts.fatal === true),
     });
     this.register({
       name: 'ascii',
-      aliases: [],
+      aliases: ['us-ascii'],
       bomBytes: null,
       selfSynchronizing: true,
       variableWidth: false,
-      // TextDecoder has no dedicated 'ascii' label. windows-1252 is a strict
-      // superset of ASCII and decodes any valid ASCII byte identically —
-      // only bytes 0x80-0x9F (never legal ASCII) would differ, so behavior
-      // for real ASCII input is unchanged.
-      createDecoder: () => createTextDecoderAdapter('windows-1252'),
+      // See GitHub #40 — a dedicated direct-mapping decoder, not
+      // TextDecoder's 'windows-1252' label, so this always agrees with
+      // BufferSource's byte-scan fast path for parse()/parseBytesArr().
+      createDecoder: (opts = {}) => createAsciiAdapter(opts.fatal === true),
     });
     this.register({
       name: 'latin1',
@@ -58,7 +62,9 @@ export default class EncodingRegistry {
       bomBytes: null,
       selfSynchronizing: true,
       variableWidth: false,
-      createDecoder: () => createTextDecoderAdapter('iso-8859-1'),
+      // See GitHub #40 — true Latin-1 (direct byte->code-point mapping),
+      // not TextDecoder's windows-1252-aliased 'iso-8859-1' label.
+      createDecoder: () => createLatin1Adapter(),
     });
     this.register({
       name: 'utf16le',
@@ -66,17 +72,17 @@ export default class EncodingRegistry {
       bomBytes: Buffer.from([0xff, 0xfe]),
       selfSynchronizing: false,
       variableWidth: true,
-      createDecoder: () => createTextDecoderAdapter('utf-16le'),
+      createDecoder: (opts = {}) => createTextDecoderAdapter('utf-16le', opts.fatal === true),
     });
     this.register({
       name: 'utf16be',
       aliases: ['utf-16be'],
-      // No native TextDecoder label for utf16be either; byte-swap then
+      // For compatibility with limited runtimes, byte-swap then
       // decode as utf16le, same trick as before.
       bomBytes: Buffer.from([0xfe, 0xff]),
       selfSynchronizing: false,
       variableWidth: true,
-      createDecoder: () => createUtf16BeAdapter(),
+      createDecoder: (opts = {}) => createUtf16BeAdapter(opts.fatal === true),
     });
   }
 

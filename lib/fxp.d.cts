@@ -283,6 +283,7 @@ declare const ErrorCode: {
   // Encoding
   readonly UNSUPPORTED_ENCODING: 'UNSUPPORTED_ENCODING';
   readonly INVALID_DECODER: 'INVALID_DECODER';
+  readonly INVALID_ENCODED_SEQUENCE: 'INVALID_ENCODED_SEQUENCE';
   readonly ENCODING_MISMATCH: 'ENCODING_MISMATCH';
 };
 
@@ -437,7 +438,7 @@ interface EncodingDecoder {
  */
 interface EncodingDescriptor {
   /** Factory returning a fresh stateful decoder for one parse session. */
-  createDecoder: () => EncodingDecoder;
+  createDecoder: (options?: { fatal: boolean }) => EncodingDecoder;
   /**
    * Set to true only if an ASCII delimiter byte (<,>,",') can never occur as
    * part of one of this encoding's multi-byte sequences. Getting this wrong
@@ -458,6 +459,8 @@ interface EncodingDescriptor {
  * or chunks fed to feed()/parseStream()) are turned into text.
  */
 interface DecodingOptions {
+  /** Reject malformed byte input for built-in decoders. Defaults to false. */
+  fatal?: boolean;
   /**
    * 'auto' (default) sniffs a byte-order-mark and/or a leading
    * `<?xml ... encoding="..."?>` declaration (XML 1.0 Appendix F), falling

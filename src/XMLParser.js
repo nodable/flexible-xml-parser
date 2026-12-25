@@ -112,7 +112,11 @@ export default class XMLParser {
 
     const source = new StreamSource({
       ...this.options.feedable,
-      decoding: { encoding: this.options.decoding.encoding, registry: this.options.decoding._registry },
+      decoding: {
+        encoding: this.options.decoding.encoding,
+        registry: this.options.decoding._registry,
+        fatal: this.options.decoding.fatal,
+      },
     });
     const streamParser = this._createParser();
     streamParser.source = source;
@@ -330,7 +334,11 @@ export default class XMLParser {
   _initFeedSession() {
     this._feedSource = new FeedableSource({
       ...this.options.feedable,
-      decoding: { encoding: this.options.decoding.encoding, registry: this.options.decoding._registry },
+      decoding: {
+        encoding: this.options.decoding.encoding,
+        registry: this.options.decoding._registry,
+        fatal: this.options.decoding.fatal,
+      },
     });
     this._feedParser = this._createParser();
     this._feedParser.source = this._feedSource;

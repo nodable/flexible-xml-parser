@@ -1,4 +1,9 @@
-import { createByteScanStrategy, decodeCharAtFixedWidth1, decodeCharAtUtf8 } from './ScanStrategy/ByteScanStrategy.js';
+import { createTextDecoderAdapter, validateAscii } from './TextDecoderAdapter.js';
+import {
+  createByteScanStrategy,
+  decodeCharAtFixedWidth1,
+  decodeCharAtUtf8,
+} from './ScanStrategy/ByteScanStrategy.js';
 import { createCharScanStrategy } from './ScanStrategy/CharScanStrategy.js';
 import { sniff } from './EncodingDetector.js';
 import { defaultEncodingRegistry } from './EncodingRegistry.js';
@@ -24,11 +29,23 @@ export function buildProfileForBuffer(bytes, decodingOptions = {}, registry = de
     bomLength = 0;
   }
   const descriptor = registry.resolve(name);
+  // Validate all bytes, including skipped content and bulk attribute reads.
+  // Bound temporary strings and let TextDecoder handle split sequences.
+  const fatal = decodingOptions.fatal === true;
+  if (fatal && descriptor.name === 'utf8') {
+    const validator = createTextDecoderAdapter('utf-8', true);
+    const blockSize = 64 * 1024;
+    for (let i = bomLength; i < bytes.length; i += blockSize) {
+      validator.write(bytes.subarray(i, i + blockSize));
+    }
+    validator.end();
+  } else if (fatal && descriptor.name === 'ascii') {
+    validateAscii(bytes, bomLength);
+  }
+  // Use latin1 for fixed-width reads so ASCII's high bit is never masked.
+  const decodeCharAt = descriptor.name === 'utf8' ? decodeCharAtUtf8 : decodeCharAtFixedWidth1;
   const scanStrategy = descriptor.selfSynchronizing
-    ? createByteScanStrategy(
-        descriptor.name === 'utf8' ? decodeCharAtUtf8 : decodeCharAtFixedWidth1,
-        descriptor.name // 'utf8'/'ascii'/'latin1' — all valid Buffer#toString() encodings
-      )
+    ? createByteScanStrategy(decodeCharAt, descriptor.name === 'utf8' ? 'utf8' : 'latin1')
     : createCharScanStrategy();
 
   // scanTagExpEnd() records quote positions as offsets into the *raw
@@ -46,7 +63,14 @@ export function buildProfileForBuffer(bytes, decodingOptions = {}, registry = de
   //     its own quote scan in this case (see `quotePairsUsable`).
   const quotePairsUsable = !descriptor.selfSynchronizing || descriptor.name !== 'utf8';
 
-  return { descriptor, bomLength, scanStrategy, decodeFirst: !descriptor.selfSynchronizing, quotePairsUsable };
+  return {
+    descriptor,
+    bomLength,
+    scanStrategy,
+    decodeFirst: !descriptor.selfSynchronizing,
+    quotePairsUsable,
+    fatal, // carried through for BufferSource's decodeFirst path — see #38
+  };
 }
 
 /**
@@ -64,5 +88,5 @@ export function buildDecoderForStream(decodingOptions = {}, registry = defaultEn
   const requested = decodingOptions.encoding && decodingOptions.encoding !== 'auto'
     ? decodingOptions.encoding
     : 'utf8';
-  return registry.resolve(requested).createDecoder();
+  return registry.resolve(requested).createDecoder({ fatal: decodingOptions.fatal === true });
 }
