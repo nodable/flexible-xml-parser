@@ -58,13 +58,26 @@ export function readPiTag(parser) {
     flushAttributes(tagExp._parsedAttrs, parser, tagExp._attrsExpStart, tagExp._rawAttrMatchCount);
   }
 
+  let skipped = false;
   if (tagExp.tagName === "xml") {//TODO: move it to above if condition
     //TODO: verify it is very first tag else error
     if (!skipOptions.declaration) { //TODO: unnecessary. builder can ommit it from response if not needed
       parser.outputBuilder.addDeclaration("?xml", parser.xmlDec);
+    } else {
+      skipped = true;
     }
   } else if (!skipOptions.pi) { //TODO: unnecessary. builder can ommit it from response if not needed
     parser.outputBuilder.addInstruction("?" + tagExp.tagName); // TODO: send without '?'
+  } else {
+    skipped = true;
+  }
+
+  if (skipped && !skipOptions.attributes) {
+    // The node was skipped, so addDeclaration()/addInstruction() never consumed
+    // the attributes flushed above. Drop them so they are not picked up by the
+    // next element (issue #28). They are still flushed beforehand so that the
+    // builder can observe them (e.g. the declaration's version).
+    parser.outputBuilder.attributes = {};
   }
 }
 
